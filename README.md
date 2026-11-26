@@ -1,14 +1,15 @@
-# Zero-Trust MLOps Platform on Kubernetes
+# Zero-Trust AI & MLOps Platform (Kubernetes & AWS EKS)
 
-A security-first, production-aligned MLOps platform built on Kubernetes with **Cilium eBPF**, **Chainguard Hardened Images**, **MinIO**, and **MLflow**.
+A security-first, production-aligned **DevSecOps & Cloud Security Platform** designed to protect AI/ML inference workloads using **Defense-in-Depth**, **eBPF Micro-Segmentation (Cilium)**, **Automated Runtime Self-Healing (Falco + Falco Talon)**, and **AWS Security Guardrails**.
 
-Designed as a local cloud-parity lab to validate end-to-end machine learning lifecycle workflows—from experiment tracking and safe model serialization to zero-trust network isolation—before migrating to **AWS EKS**.
+Originally validated as a local cloud-parity prototype (KVM + Cilium + Chainguard + MinIO) and now architected for **Amazon EKS** using Infrastructure as Code (**Terraform**) aligned with **AWS Certified Security - Specialty (SCS)** best practices.
 
 ---
 
 ## 🏗️ Architecture & Data Flow
 
-The platform separates **Metadata Control Plane** operations from **Model Artifact Data Plane** transfers, strictly simulating an AWS EKS + S3 architecture locally.
+### 1. Local Cloud-Parity Prototype (KVM + Cilium eBPF)
+Validates metadata control plane vs. artifact data plane isolation, distroless supply-chain hardening, and safe model serialization locally before cloud deployment.
 
 ```mermaid
 flowchart LR
@@ -20,7 +21,6 @@ flowchart LR
         subgraph MLOps["Namespace: mlops"]
             MLflow["📊 MLflow Tracking Server<br/>(Port 5000)"]
             MinIO["🗄️ MinIO S3 Storage<br/>(Chainguard Hardened | Port 9000)"]
-            KServe["🚀 KServe InferenceService<br/>(Planned - Model API)"]
         end
 
         subgraph Storage["Dynamic Storage (local-path)"]
@@ -33,101 +33,114 @@ flowchart LR
     MLflow -- "Persist Metadata" --> DB_PVC
     Script -- "2. Upload Model Artifact (S3 API)" --> MinIO
     MinIO -- "Persist Artifacts" --> S3_PVC
-    MinIO -. "3. Pull Model Artifact (Planned)" .-> KServe
     Cilium["🛡️ Cilium NetworkPolicy (eBPF)"] -. "Enforces Least-Privilege Traffic" .- MLOps
 ```
 
----
-![Local Cluster Architecture](docs/local-architecture-diagram.png)
-
-## 🧩 Core Components
-
-**Storage Layer (MinIO + local-path-provisioner)**
-Acts as a 100% S3-compatible object store (`s3://mlflow-artifacts`). Runs on `cgr.dev/chainguard/minio:latest`, a distroless, zero-CVE hardened container image to minimize the attack surface.
-
-**Experiment Tracking & Registry (MLflow)**
-Tracks training parameters, evaluation metrics, Git commit provenance, and artifact URIs backed by persistent block storage.
-
-**Safe Model Serialization (skops)**
-Uses `skops.io` instead of standard Python pickle to prevent arbitrary code execution (deserialization attacks) when loading model artifacts.
-
-**Network Security (Cilium eBPF)**
-Provides kernel-level networking and observability (Hubble), preparing the cluster for strict Default-Deny and L3/L4/L7 zero-trust policies.
+### 2. Production Cluster Architecture (AWS EKS + Zero-Trust & Self-Healing)
+![Production Cluster Architecture](docs/eks-architecture-diagram.png)
 
 ---
 
-## ☁️ Local Lab to AWS EKS Parity
+## 🛡️ Defense-in-Depth Security Controls
 
-Every component in this repository maps directly to managed AWS services for seamless cloud migration and **AWS Certified Security - Specialty (SCS-C03)** architectural alignment:
+| Security Layer | Implementation | Threat Mitigated |
+|---|---|---|
+| **Supply Chain & CI/CD** | Trivy & Checkov IaC/Image scanning + Chainguard Distroless images (`zero-CVE`) | Vulnerable dependencies, IaC misconfigurations, and container shell bloat |
+| **Network & Data Perimeter** | S3 Gateway Endpoint + VPC Interface Endpoints (ECR/STS) + Strict S3 Bucket Policy (`aws:SourceVpce`) | Model weight exfiltration over the public internet or from unauthorized networks |
+| **Identity & Node Hardening** | IRSA (short-lived STS tokens), IAM Permission Boundaries, Bottlerocket OS, & **IMDSv2 (`Hop Limit = 1`)** | Static credential leakage and SSRF/container escape attacks stealing EC2 node IAM roles |
+| **In-Cluster Micro-Segmentation** | Cilium CNI Chaining + `CiliumNetworkPolicy` (Default-Deny) + Pod Security Standards (`Restricted`) | Unauthorized lateral movement across namespaces and rogue egress connections |
+| **Runtime Self-Healing** | **Falco** (eBPF syscall detection) + **Falco Talon** (`kubernetes:terminate`) + KServe `RawDeployment` | Real-time RCE / container shell spawning — compromised pods are terminated and replaced automatically |
+| **AWS Control Plane Detection** | **Amazon GuardDuty** (EKS Audit & Runtime Monitoring) + EventBridge + Lambda | Unauthorized AWS API calls, privilege escalation, and control-plane anomalies |
 
-| Layer | Local Kubernetes Lab | AWS EKS Production Equivalent | Security & Architecture Notes |
+---
+
+## ☁️ Local Prototype to AWS EKS Migration Matrix
+
+| Layer | Local Prototype | AWS EKS Production | FinOps & Architecture Notes |
 |---|---|---|---|
-| Compute & CNI | kubeadm (v1.30) + Cilium eBPF | Amazon EKS + Cilium CNI | Kernel-level network enforcement & Hubble flow visibility |
-| Artifact Store | MinIO (`cgr.dev/chainguard/minio`) | Amazon S3 | Bucket policies, Versioning, and SSE-KMS encryption |
-| Authentication | Kubernetes Secret (`minio-creds`) | IRSA (IAM Roles for Service Accounts) | Eliminates static long-lived credentials inside pods |
-| Metadata DB | SQLite on local-path PVC | Amazon RDS (PostgreSQL) | Automated backups, Multi-AZ, and encrypted storage |
-| Model Serving | KServe (RawDeployment) | KServe on EKS / Amazon SageMaker | Isolated inference endpoints with strict egress rules |
-
-> [!CAUTION]
-> Static credentials in `manifests/03-mlops-core/mlops-core.yaml` are strictly for local cluster simulation. In production on AWS EKS, authentication is handled via short-lived STS tokens using **IRSA**.
+| **Compute & OS** | kubeadm (v1.30) on KVM | Amazon EKS (Bottlerocket / Managed Nodes) | Ephemeral Terraform deployment (`apply` / `destroy`) to minimize lab spend |
+| **CNI & Network Policy** | Cilium eBPF + Hubble | Cilium CNI Chaining + Hubble | Native AWS VPC IP routing paired with L3/L4/L7 eBPF policy enforcement |
+| **Artifact Storage** | MinIO (`cgr.dev/chainguard/minio`) | Amazon S3 (`force_destroy = true`) | SSE-S3/KMS encryption, Block Public Access, & VPC Endpoint Data Perimeter |
+| **Authentication** | Kubernetes Secret (`minio-creds`) | IRSA + IAM Permission Boundaries | Zero hardcoded AWS credentials inside pods or repositories |
+| **Model Serving** | Local MLflow Smoke Test | KServe (`RawDeployment` mode) | Eliminates Knative/Istio overhead; pulls model artifacts directly from S3 |
+| **Runtime Response** | Preventive (Distroless image) | Detective & Responsive (Falco + Talon) | Sub-second kernel detection with automated pod termination & recovery |
 
 ---
 
 ## 📂 Repository Structure
 
-```
-.
-├── docs/                           # Architecture diagrams & Hubble observability captures
-├── manifests/
-│   └── 03-mlops-core/
-│       └── mlops-core.yaml         # Namespace, Secrets, PVCs, MinIO, Bucket Job, & MLflow
+```text
+zero-trust-mlops-platform/
+├── AGENT_CONTEXT.md                # Architectural blueprint & guardrails for AI-assisted IaC development
+├── docs/                           # Architecture diagrams & security verification evidence
+│   └── eks-architecture-diagram.png
+├── terraform/                      # AWS Infrastructure & Security Guardrails (IaC)
+│   ├── versions.tf                 # Terraform & AWS provider constraints
+│   ├── variables.tf                # Input variables (region, cluster_name, etc.)
+│   ├── outputs.tf                  # VPC ID, S3 Bucket, EKS Cluster, & IRSA Role outputs
+│   ├── vpc.tf                      # VPC, Public/Private Subnets, 1x NAT GW, S3 Gateway Endpoint
+│   ├── s3-guardrails.tf            # Encrypted S3 Bucket & Data Perimeter Bucket Policy
+│   ├── iam-irsa.tf                 # OIDC Provider, Permission Boundary, & KServe IRSA Role
+│   └── eks.tf                      # EKS Cluster, Audit Logs, & Hardened Node Group (IMDSv2)
+├── manifests/                      # Kubernetes Workloads & Security Add-ons
+│   ├── 01-kserve/                  # Namespace (PSS: Restricted), ServiceAccount (IRSA), InferenceService
+│   ├── 02-cilium/                  # Cilium CNI chaining values & Default-Deny CiliumNetworkPolicy
+│   ├── 03-mlops-core/              # Local prototype manifests (MinIO + MLflow)
+│   └── 04-falco-talon/             # Falco eBPF & Falco Talon automated remediation rules
 ├── scripts/
-│   └── test_mlflow_minio.py        # Smoke test script (trains model & pushes to MLflow/MinIO)
+│   └── test_mlflow_minio.py        # Local prototype smoke test script (scikit-learn + skops)
 └── README.md
 ```
 
 ---
 
-## 🚀 Quickstart & Verification
+## 🚀 Deployment & Verification Workflow
 
-### 1. Deploy Core MLOps Stack
-
-Apply the core manifests to provision storage, MinIO, the `mlflow-artifacts` bucket, and the MLflow server:
+### Part A: Local Prototype Verification (Completed)
+Deploy the local storage, Chainguard MinIO, and MLflow stack to validate safe `skops` serialization:
 
 ```bash
 kubectl apply -f manifests/03-mlops-core/mlops-core.yaml
-kubectl get pods,pvc -n mlops
-```
-
-### 2. Expose Services Locally
-
-Forward the MLflow UI (5000) and MinIO S3 API (9000) ports to your local workstation:
-
-```bash
 kubectl port-forward -n mlops svc/mlflow 5000:5000 &
 kubectl port-forward -n mlops svc/minio 9000:9000 &
-```
 
-### 3. Run End-to-End Smoke Test
-
-Execute the training smoke test inside a Python virtual environment to verify metadata logging and S3 artifact persistence:
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate
 pip install mlflow-skinny boto3 scikit-learn pandas skops
-
 python scripts/test_mlflow_minio.py
 ```
 
-Verify the run at <http://localhost:5000> under the `cilium-lab-smoke-test` experiment and confirm that `MLmodel` and `model.skops` appear under the **Artifacts** tab.
+### Part B: AWS EKS Zero-Trust Deployment (Ephemeral Lab)
+1. **Provision Infrastructure & Security Guardrails:**
+   ```bash
+   cd terraform
+   terraform init && terraform validate
+   trivy config .
+   terraform apply
+   aws eks update-kubeconfig --region <aws-region> --name <cluster-name>
+   ```
+2. **Deploy Security Stack & KServe (`RawDeployment`):**
+   - Install **Cilium** (CNI chaining + Hubble) and apply `manifests/02-cilium/` (`Default-Deny`).
+   - Upload model artifact to S3 and deploy `manifests/01-kserve/` (`InferenceService` using IRSA).
+   - Install **Falco + Falco Talon** (`manifests/04-falco-talon/`).
+3. **Simulate Container Compromise & Verify Self-Healing:**
+   ```bash
+   # Simulate RCE / unauthorized shell spawn inside the KServe predictor pod
+   kubectl exec -it -n kserve <kserve-predictor-pod> -- /bin/sh
+   # Expected: Falco detects shell -> Falco Talon terminates pod -> KServe auto-heals from S3
+   ```
+4. **FinOps Teardown:**
+   ```bash
+   kubectl delete -f manifests/01-kserve/
+   cd terraform && terraform destroy
+   ```
 
 ---
 
 ## 🗺️ Project Roadmap
 
-- [x] **Phase 1:** Dynamic Storage & Core MLOps Stack _(local-path StorageClass, MinIO S3, MLflow Tracking)_
-- [x] **Phase 2:** Supply Chain Hardening & Smoke Testing _(Migrated to Chainguard distroless MinIO image; validated skops artifact pipeline)_
-- [ ] **Phase 3:** Model Inference Serving _(Deploy KServe in RawDeployment mode to serve `s3://mlflow-artifacts` via REST API)_
-- [ ] **Phase 4:** Zero-Trust Network Enforcement _(Apply CiliumNetworkPolicy Default-Deny + least-privilege rules & verify via Hubble)_
-- [ ] **Phase 5:** Cloud Migration (AWS EKS) _(Terraform IaC for EKS, S3, RDS, and IRSA)_
+- [x] **Phase 1:** Local Prototype Core _(Dynamic Storage, MinIO S3, MLflow Tracking)_
+- [x] **Phase 2:** Supply Chain Hardening _(Chainguard distroless MinIO image & safe `skops` serialization)_
+- [x] **Phase 3:** AWS EKS Architecture & IaC Blueprint _(`eks-architecture-diagram.png` & `AGENT_CONTEXT.md`)_
+- [ ] **Phase 4:** Terraform AWS Infrastructure & Guardrails _(`vpc.tf`, `s3-guardrails.tf`, `iam-irsa.tf`, `eks.tf`)_
+- [ ] **Phase 5:** EKS Workloads & Zero-Trust Enforcement _(Cilium CNI Chaining, Default-Deny policies, & KServe `RawDeployment` via IRSA)_
+- [ ] **Phase 6:** Runtime Self-Healing & Evidence Capture _(Falco + Falco Talon compromise test, Hubble flow captures, & FinOps `terraform destroy`)_
